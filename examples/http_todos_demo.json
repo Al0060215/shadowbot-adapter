@@ -1,0 +1,29 @@
+{
+  "name": "示例_HTTP拉数写报告机器人",
+  "description": "演示典型 RPA 链路：原生 HTTP 拉取 JSON API → 解析 → 循环加工 → 写本地报告文件（教学示例，可删）",
+  "steps": [
+    {"op": "comment", "text": "链路演示：rest_request → json_parse → forin → dict/list 加工 → file_write → 核验"},
+    {"op": "log", "text": "[启动] HTTP 拉数写报告示例机器人"},
+
+    {"op": "set", "name": "output_path", "value": "/tmp/shadowbot_adapter_todos_report.txt", "type": "str"},
+    {"op": "set", "name": "api_url", "value": "https://jsonplaceholder.typicode.com/todos?_limit=5", "type": "str"},
+
+    {"op": "try"},
+    {"op": "http", "url": {"var": "api_url"}, "out": "resp", "timeout": 20},
+    {"op": "json_parse", "text": {"var": "resp.content"}, "out": "todos"},
+    {"op": "catch", "exception": "fetch_err"},
+    {"op": "log", "text": {"expr": "f\"[拉取失败] {fetch_err}\""}, "level": "error"},
+    {"op": "raise", "reason": {"expr": "str(fetch_err)"}},
+    {"op": "endtry"},
+
+    {"op": "list_create", "out": "lines"},
+    {"op": "forin", "list": {"var": "todos"}, "item": "todo", "index": "i"},
+    {"op": "set", "name": "mark", "value": {"expr": "\"✓\" if todo[\"completed\"] else \"✗\""}, "type": "str"},
+    {"op": "list_append", "list": {"var": "lines"}, "elem": {"expr": "f\"{i+1}. [{mark}] {todo['title']}\""}},
+    {"op": "endloop"},
+
+    {"op": "file_write", "path": {"var": "output_path"}, "content": {"expr": "\"待办清单报告\\n\\n\" + \"\\n\".join(lines)"}, "new_line": false},
+    {"op": "log", "text": {"expr": "f\"[完成] 已写入 {len(lines)} 行到 {output_path}\""}},
+    {"op": "notify", "message": {"expr": "f\"报告已生成: {output_path}\""}, "level": "info"}
+  ]
+}
