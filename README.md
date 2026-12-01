@@ -12,10 +12,128 @@ AI 用 JSON 描述需求（RobotSpec）→ 适配器翻译成影刀原生积木 
 用户需求 → spec.json → validate → build-run → 读日志 → 改 spec → 再来
 ```
 
+## 架构总览
+
+<details>
+<summary>查看原始架构总览长图</summary>
+
+![影刀 RPA 适配器架构与流程总览](assets/architecture-overview.png)
+
+</details>
+
+### 一、整体架构图
+
+```mermaid
+flowchart TD
+  you["你 · 提出需求：用自然语言描述想实现的自动化任务"]
+  agent["AI Agent · 理解并编排任务：读取 AGENTS.md 和 SPEC.md，生成 spec.json"]
+  you --> agent
+  agent --> adapter
+  subgraph adapter ["shadowbot_adapter · 自动化适配器"]
+    direction LR
+    doctor["环境检查 doctor"]
+    validate["规格校验 validate"]
+    build["积木注入 build"]
+    recover["运行与日志回收 build-run / run"]
+    doctor ~~~ validate ~~~ build ~~~ recover
+  end
+  adapter --> studio["macOS 影刀客户端：创建机器人、编译签名、真机运行"]
+  studio --> logs["运行结果与日志"]
+  logs --> ok["成功：交付给你验收"]
+  logs --> fail["失败：返回 AI 自动修复"]
+  fail -.-> agent
+```
+
+AI 是建筑设计师，`spec.json` 是设计图纸，`shadowbot_adapter` 是施工队，影刀客户端是最终建成并投入使用的工厂。
+
+### 二、完整操作流（5 步闭环）
+
+```mermaid
+flowchart LR
+  step1["1. 提出需求"] --> step2["2. 检查环境 (doctor)"]
+  step2 --> step3["3. 生成并校验规格 (catalog + validate)"]
+  step3 --> step4["4. 构建与试跑 (build-run)"]
+  step4 --> step5["5. 按日志修复与交付"]
+```
+
+1. 用自然语言说明要自动化的任务。
+2. `doctor` 区分环境问题（Operator API、粘贴助手、影刀客户端）和规格问题。
+3. AI 按 [SPEC.md](SPEC.md) 写成 RobotSpec；糖语法未覆盖的积木先用 `catalog` 查本机真实参数名，再 `validate` 做离线校验。
+4. `build-run` 创建应用、注入积木、交给 Studio 编译签名，并试运行回收日志。
+5. 看 JSON 信封里的 `run.status` 与 `run.log_lines`。失败就改规格重跑；成功则把机器人交给你验收。规格未改时会按 `hash` 跳过重贴。
+
+### 三、AI 生成的 JSON 如何变成原生积木
+
+最小规格把一条数据链路写成四个步骤：HTTP 请求 → 解析 JSON → 写入文件 → 弹窗通知。
+
+```json
+{
+  "name": "数据助手",
+  "description": "请求接口，解析 JSON，写入文件并通知",
+  "steps": [
+    {"op": "http", "url": "https://example.com/data.json", "method": "GET", "out": "resp"},
+    {"op": "json_parse", "text": {"var": "resp.content"}, "out": "data"},
+    {"op": "file_write", "path": "/tmp/data_assistant.txt", "content": {"expr": "str(data)"}, "overwrite": true},
+    {"op": "notify", "message": "数据已写入本地文件", "level": "info"}
+  ]
+}
+```
+
+```mermaid
+flowchart LR
+  subgraph specSide ["spec.json"]
+    direction TD
+    specName["name: 数据助手"]
+    specHttp["op: http"]
+    specJson["op: json_parse"]
+    specFile["op: file_write"]
+    specNotify["op: notify"]
+    specName --> specHttp --> specJson --> specFile --> specNotify
+  end
+  subgraph studioSide ["影刀 Studio 可视积木链"]
+    direction TD
+    blockHttp["HTTP 请求"]
+    blockJson["解析 JSON"]
+    blockFile["写入文件"]
+    blockNotify["弹窗通知"]
+    blockHttp --> blockJson --> blockFile --> blockNotify
+  end
+  specSide --> translated["shadowbot_adapter 翻译并注入"]
+  translated --> studioSide
+  studioSide --> born["Studio 创建、编译并签名，可在 Studio 内继续编辑"]
+```
+
+| spec.json | Studio 积木 |
+|---|---|
+| `http` | HTTP 请求 · `web_service.rest_request` |
+| `json_parse` | 解析 JSON · `json.to_json` |
+| `file_write` | 写入文件 · `file.write` |
+| `notify` | 弹窗通知 · `dialog.show_notifycation` |
+
+注入走 Studio 认可的 `<shadowbot id="blocks">` 剪贴板协议。保存时由影刀 Studio 自己编译并签名，适配器不伪造签名，也不改写受完整性校验保护的 `.dev/main.flow.json`。画布上的积木可以在 Studio 里继续查看和编辑。
+
+### 四、自动修复闭环
+
+```mermaid
+flowchart TD
+  edit["AI 编写 / 修改 JSON"]
+  execute["适配器构建并运行"]
+  decision{"运行成功？"}
+  deliver["交付机器人给你"]
+  repair["读日志定位并修复"]
+  edit --> execute --> decision
+  decision -->|成功| deliver
+  decision -->|失败| repair
+  repair --> edit
+```
+
+`build-run` 的输出是 JSON 信封。`run.status` 与 `run.log_lines` 足够定位失败步骤；按 [SPEC.md](SPEC.md) 一次只改一处，再跑同一条命令。
+
 ## 快速开始
 
 ```bash
-cd /Users/zhanghuaijun/.t3/projects/rpa
+git clone https://github.com/Al0060215/shadowbot-adapter.git
+cd shadowbot-adapter
 
 # 1. 离线校验规格（不触碰影刀）
 python3 -m shadowbot_adapter validate examples/hello_smoke.json
